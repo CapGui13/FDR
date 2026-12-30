@@ -98,7 +98,7 @@ input[type=number]:focus{border-color:var(--blue);}
   <p class="section-sub" id="pos-sub"></p>
   <div id="pos-mitchell">
     <div class="field">
-      <label>Votre table</label>
+      <label>Votre table de départ</label>
       <input type="number" id="f-table" min="1" step="1" inputmode="numeric" onfocus="this.select()"/>
       <p class="err" id="e-table">Numéro invalide</p>
     </div>
@@ -110,11 +110,16 @@ input[type=number]:focus{border-color:var(--blue);}
       </div>
     </div>
     <div class="field" id="field-relais" style="display:none;">
-      <label>Ligne du relais</label>
+      <label>Position de la paire absente</label>
+      <p class="section-sub" style="margin:.25rem 0 .5rem">Indiquez le siège vacant à la première position (pas votre propre ligne).</p>
       <div class="seg">
         <button class="seg-btn" id="btn-rns" onclick="setRL('NS')">Nord / Sud</button>
         <button class="seg-btn" id="btn-reo" onclick="setRL('EO')">Est / Ouest</button>
       </div>
+      <label style="margin-top:.75rem">Table de départ de la paire absente</label>
+      <input type="number" id="f-relais-table" min="1" step="1" inputmode="numeric" onfocus="this.select()"/>
+      <p class="err" id="e-relais-table">Numéro de table du relais invalide</p>
+      <p class="section-sub" id="relais-help" style="margin:.35rem 0"></p>
     </div>
   </div>
   <div id="pos-howell" style="display:none;">
@@ -400,31 +405,29 @@ function howellKey(mouvement, nbPaires, dpt) {
   return mouvement+'_'+nbPaires+'_'+dpt;
 }
 
-function buildSim(T,N,R,mode,sens){
+// Les positions nominales comprennent la demi-table. La paire absente a
+// une ligne et une table de départ; une absence EO se déplace comme les EO.
+function buildSim(T,N,R,mode,sens,absent=null){
   const withSaut=(mode==='saut')||(mode==='mitchell'&&N%2===0);
   const isGuerid=mode==='guerid';
   const sautApres=withSaut?N/2-1:-1;
   let blocs=Array.from({length:N},(_,i)=>i);
-  let eoPos=T-1,eoTable=T;
+  let eoPos=T-1, ghostEO=absent&&absent.sens==='EO'?absent.table-1:null;
   const tours=[];
   for(let t=0;t<R;t++){
-    let tableAffichee,blocIdx,estSaut=false;
-    if(isGuerid){
-      const tRef=sens==='NS'?T:eoTable;
-      const slot=tToSlot(tRef,N);
-      blocIdx=blocs[slot];
-      tableAffichee=(tRef===1||tRef===N)?'1 & '+N:String(tRef);
-    }else{
-      if(sens==='NS'){blocIdx=blocs[T-1];tableAffichee=String(T);}
-      else{blocIdx=blocs[eoPos];tableAffichee=String(eoPos+1);estSaut=withSaut&&t===sautApres+1;}
-    }
-    tours.push({blocIdx,tableAffichee,estSaut});
-    const nd=Array(N);
-    if(isGuerid){for(let i=0;i<N;i++)nd[i]=blocs[(i+1)%N];}
-    else{nd[N-1]=blocs[0];for(let i=0;i<N-1;i++)nd[i]=blocs[i+1];}
-    blocs=nd;
-    if(isGuerid)eoTable=(eoTable%N)+1;
-    else{const pas=withSaut&&t===sautApres?2:1;eoPos=(eoPos+pas)%N;}
+    const table=sens==='NS'?T:eoPos+1;
+    const slot=isGuerid?tToSlot(table,N):table-1;
+    const estRelais=!!(absent&&(sens==='EO'
+      ?absent.sens==='NS'&&table===absent.table
+      :absent.sens==='EO'&&table===ghostEO+1));
+    // Guéridon : les tables 1 et N partagent les mêmes étuis, mais sont
+    // deux positions différentes pour les joueurs et le relais.
+    const partage=isGuerid&&(table===1||table===N)&&!(absent&&absent.sens==='NS'&&(absent.table===1||absent.table===N));
+    tours.push({blocIdx:blocs[slot],table,tableAffichee:String(table),estSaut:sens==='EO'&&withSaut&&t===sautApres+1,estRelais,partage});
+    blocs=blocs.slice(1).concat(blocs[0]);
+    const pas=withSaut&&t===sautApres?2:1;
+    eoPos=(eoPos+pas)%N;
+    if(ghostEO!==null)ghostEO=(ghostEO+pas)%N;
   }
   return tours;
 }
@@ -493,14 +496,22 @@ function makeMouvBtn(g,nbP){
 function selectMouv(g,nbP){
   var opt=g.options[0];mouv=g.mouvement;
   var isH=['classique','heredia'].includes(mouv);
-  var N=Math.floor(nbP/2);
+  var N=g.tables;
   document.getElementById('pos-title').textContent=MOUV_LABEL[mouv]||mouv;
   var sub=document.getElementById('pos-sub');
   sub.textContent=g.tables+' tables · '+opt.tours+' tours de '+opt.dpt+' donnes';
-  sub.dataset.dpt=opt.dpt;sub.dataset.tours=opt.tours;sub.dataset.nbP=nbP;
+  sub.dataset.dpt=opt.dpt;sub.dataset.tours=opt.tours;sub.dataset.nbP=nbP;sub.dataset.tables=N;
   document.getElementById('pos-mitchell').style.display=isH?'none':'';
   document.getElementById('pos-howell').style.display=isH?'':'none';
-  if(!isH){document.getElementById('f-table').max=N;document.getElementById('field-relais').style.display=(nbP%2!==0)?'':'none';setSens('NS');setRL('EO');}
+  if(!isH){
+    document.getElementById('f-table').max=N;
+    document.getElementById('e-table').style.display='none';
+    document.getElementById('field-relais').style.display=(nbP%2!==0)?'':'none';
+    var rt=document.getElementById('f-relais-table');rt.max=N;rt.value=N;
+    document.getElementById('e-relais-table').style.display='none';
+    document.getElementById('relais-help').textContent=mouv==='guerid'?'Conseillé en Nord-Sud à la dernière table pour éviter le partage d’étuis entre deux tables.':'';
+    setSens('NS');setRL(mouv==='guerid'?'NS':'EO');
+  }
   else{document.getElementById('f-paire').max=nbP;}
   goScreen('s-position');
 }
@@ -511,18 +522,30 @@ function setRL(r){relaisLigne=r;applyStyle(document.getElementById('btn-rns'),r=
 function startFeuille(){
   var sub=document.getElementById('pos-sub');
   var D=parseInt(sub.dataset.dpt)||0,R=parseInt(sub.dataset.tours)||0,nbP=parseInt(sub.dataset.nbP)||0;
-  var N=Math.floor(nbP/2),isH=['classique','heredia'].includes(mouv);
+  var N=Number(sub.dataset.tables),isH=['classique','heredia'].includes(mouv);
   if(isH){
     var P=parseInt(document.getElementById('f-paire').value)||0;
     if(P<1||P>nbP){document.getElementById('e-paire').style.display='block';return;}
     document.getElementById('e-paire').style.display='none';
     cfg={isH:true,N:N,R:R,D:D,nbP:nbP,P:P,htype:mouv};
   } else {
-    var T=parseInt(document.getElementById('f-table').value)||0;
-    if(T<1||T>N){document.getElementById('e-table').style.display='block';return;}
-    document.getElementById('e-table').style.display='none';
-    sim=buildSim(T,N,R,mouv==='saut'?'saut':mouv==='guerid'?'guerid':'mitchell',sens);
-    cfg={isH:false,T:T,N:N,R:R,D:D,sens:sens,relaisLigne:relaisLigne,impair:nbP%2!==0};
+    var T=Number(document.getElementById('f-table').value),absent=null;
+    var tableErr=document.getElementById('e-table'),relayErr=document.getElementById('e-relais-table');
+    relayErr.style.display='none';
+    if(nbP%2!==0){
+      var rt=Number(document.getElementById('f-relais-table').value);
+      if(!Number.isInteger(rt)||rt<1||rt>N){relayErr.style.display='block';return;}
+      absent={sens:relaisLigne,table:rt};
+    }
+    if(!Number.isInteger(T)||T<1||T>N){
+      tableErr.textContent='Numéro invalide';tableErr.style.display='block';return;
+    }
+    if(absent&&sens===absent.sens&&T===absent.table){
+      tableErr.textContent='Cette position est celle de la paire absente.';tableErr.style.display='block';return;
+    }
+    tableErr.style.display='none';
+    sim=buildSim(T,N,R,mouv==='saut'?'saut':mouv==='guerid'?'guerid':'mitchell',sens,absent);
+    cfg={isH:false,T:T,N:N,R:R,D:D,sens:sens,absent:absent,impair:nbP%2!==0};
   }
   tourIdx=0;results={};goScreen('s-jeu');renderTour();
 }
@@ -531,8 +554,7 @@ function getDonnes(t){
   if(!cfg)return[];
   if(cfg.isH){var key=cfg.htype+'_'+cfg.nbP+'_'+cfg.D;return howellDonnes(key,cfg.P,t)||null;}
   var etat=sim[t];if(!etat)return[];
-  var estRelais=!!(cfg.impair&&cfg.sens===cfg.relaisLigne&&etat.tableAffichee===String(cfg.N));
-  if(estRelais)return null;
+  if(etat.estRelais)return null;
   return Array.from({length:cfg.D},function(_,i){return etat.blocIdx*cfg.D+1+i;});
 }
 
@@ -568,7 +590,7 @@ function renderTour(){
   document.getElementById('btn-prev').disabled=t===0;
   document.getElementById('btn-next').disabled=t===cfg.R-1;
   var info='';
-  if(!cfg.isH){var e=sim[t];info='<span>Table '+e.tableAffichee+'</span><span>'+(cfg.sens==='NS'?'Nord/Sud':'Est/Ouest')+'</span>'+(e.estSaut?'<span style="color:#fbbf24">↪ Saut</span>':'');}
+  if(!cfg.isH){var e=sim[t];info='<span>Table '+e.tableAffichee+'</span><span>'+(cfg.sens==='NS'?'Nord/Sud':'Est/Ouest')+'</span>'+(e.estSaut?'<span style="color:#fbbf24">↪ Saut</span>':'')+(e.partage&&!e.estRelais?'<span>Étuis partagés (1 et '+cfg.N+')</span>':'');}
   else{info='<span>Paire '+cfg.P+'</span><span>'+(cfg.htype==='classique'?'Classique':'Hérédia')+'</span>';}
   document.getElementById('t-info').innerHTML=info;
   var donnes=getDonnes(t);
